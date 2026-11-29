@@ -105,8 +105,11 @@ jobs:
           LUCIDE_ASSET_COMMIT="$(git rev-parse HEAD)" node --input-type=module -e '
             import { readFileSync, writeFileSync } from "node:fs";
             const source = readFileSync("source.lua", "utf8");
-            const prefix = "https://raw.githubusercontent.com/notpoiu/lucide-roblox-direct/";
-            const pinned = source.replaceAll(prefix + "refs/heads/main/", prefix + process.env.LUCIDE_ASSET_COMMIT + "/");
+            const prefix = `https://raw.githubusercontent.com/${process.env.GITHUB_REPOSITORY}/`;
+            const pinned = source.replace(
+              new RegExp(`${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}refs/heads/[^/]+/`, "g"),
+              `${prefix}${process.env.LUCIDE_ASSET_COMMIT}/`
+            );
             if (pinned === source) throw new Error("No asset URLs found to pin");
             writeFileSync("source.lua", pinned);
           '

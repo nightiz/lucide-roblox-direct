@@ -18,11 +18,19 @@ type UploadAssetOptions = {
 local BUILD_VERSION = DateTime.now():toIsoDate()
 local ROBLOX_API_TOKEN = process.env["ROBLOX_API_TOKEN"]
 local ROBLOX_CREATOR_ID = process.env["ROBLOX_CREATOR_ID"]
+local DRY_RUN = process.env["DRY_RUN"] == "1"
 
 --// Serialization \\--
 local LuaEncode = require("./utils/LuaEncode")
 
 --// Utility functions \\--
+local function NormalizePath(p: string): string
+	if process.os == "windows" then
+		return (p:gsub("/", "\\"))
+	end
+	return p
+end
+
 function ReplaceScriptGlobals(script: string, replacements: { [string]: string }): string
 	for key, value in replacements do
 		script = script:gsub(key, value)
@@ -30,7 +38,7 @@ function ReplaceScriptGlobals(script: string, replacements: { [string]: string }
 	return script
 end
 
-function RunCommand(cmd: string, cwd: string?, check: boolean?): any
+function RunCommand(cmd: string | { string }, cwd: string?, check: boolean?): any
 	local checkFlag = if check == nil then true else check
 
 	local options = {}
@@ -38,24 +46,50 @@ function RunCommand(cmd: string, cwd: string?, check: boolean?): any
 		options.cwd = cwd
 	end
 
-	local result = process.exec("sh", { "-c", cmd }, options)
+	local result
+	if type(cmd) == "table" then
+		-- Bypass cmd.exe on Windows so quoted paths aren't mangled into literal quotes
+		result = process.exec(cmd[1], table.move(cmd, 2, #cmd, 1, {}), options)
+	else
+		local shell = if process.os == "windows" then "cmd" else "sh"
+		local flag = if process.os == "windows" then "/c" else "-c"
+		result = process.exec(shell, { flag, cmd }, options)
+	end
 
 	if checkFlag and not result.ok then
-		stdio.ewrite(`Error running command: {cmd}\n`)
-		stdio.ewrite(`Exit code: {result.code}\nOutput:{result.stdout}\n{result.stderr}`)
+		local display = if type(cmd) == "table" then table.concat(cmd, " ") else cmd
+		stdio.ewrite(`Error running command: {display}\n`)
+		stdio.ewrite(`Exit code: {result.code}\nOutput:{result.stdout}\n{result.stderr}\n`)
 	end
 
 	return result
 end
 
 function UploadImageAssetToRoblox(options: UploadAssetOptions): string
-	assert(ROBLOX_API_TOKEN, "ROBLOX_API_TOKEN environment variable is not set")
+	if DRY_RUN or not ROBLOX_API_TOKEN then
+		print(`[DRY RUN] Skipping Roblox upload for "{options.name}" ({options.path})`)
+		return "0"
+	end
 
-	local Result = RunCommand(
-		`python scripts/utils/Upload.py {options.path} --name "{options.name}" --description "{options.description or ""}" --auth "{ROBLOX_API_TOKEN}" --creator-id {ROBLOX_CREATOR_ID}`,
-		nil,
-		true
-	)
+	assert(ROBLOX_CREATOR_ID, "ROBLOX_CREATOR_ID environment variable is not set")
+
+	local scriptPath = NormalizePath("scripts/utils/Upload.py")
+	local assetPath = NormalizePath(options.path)
+	local pythonBin = if process.os == "windows" then "py" else "python3"
+
+	local Result = RunCommand({
+		pythonBin,
+		scriptPath,
+		assetPath,
+		"--name",
+		options.name,
+		"--description",
+		options.description or "",
+		"--auth",
+		ROBLOX_API_TOKEN,
+		"--creator-id",
+		tostring(ROBLOX_CREATOR_ID),
+	}, nil, true)
 
 	if not Result.ok then
 		stdio.ewrite(`Failed to upload image asset: {Result.stderr}\n`)
@@ -89,33 +123,28 @@ function SetupDirectories()
 end
 
 function SetupLucide()
-	if not fs.isDir("build/lucide") then
+	if not fs.isDir("build/lucide/.git") then
+		if fs.isDir("build/lucide") then
+			fs.removeDir("build/lucide")
+		end
+
 		print("Cloning Lucide repository...")
-		RunCommand("git clone --filter=blob:none --sparse https://github.com/lucide-icons/lucide.git", "build")
+		local cloneRes = RunCommand(
+			"git clone --depth=1 --filter=blob:none --sparse https://github.com/lucide-icons/lucide.git",
+			"build"
+		)
+		assert(cloneRes.ok, "Failed to clone Lucide repository")
 	end
 
-	RunCommand("git sparse-checkout set --no-cone /icons/ /LICENSE", "build/lucide")
-	RunCommand("git pull origin main", "build/lucide")
+	local sparseRes = RunCommand("git sparse-checkout set --no-cone icons LICENSE", "build/lucide")
+	assert(sparseRes.ok, "Failed to configure sparse-checkout")
+
+	local pullRes = RunCommand("git pull origin main", "build/lucide")
+	assert(pullRes.ok, "Failed to pull Lucide repository")
 end
 
 --// Conversion and Processing Functions \\--
 function ConvertSvgsToPngs()
-	local function ConvertSvgToPng(svgFile: string): string
-		local svgPath = svgFile:match("([^/]+)%.svg$") or svgFile
-		local pngFilename = svgPath .. ".png"
-		local outputPath = `build/outputs/formatted_icons/{pngFilename}`
-
-		local cmd =
-			`inkscape "{svgFile}" --export-type="png" --export-filename="{outputPath}" --export-width=24 --export-height=24 --export-background-opacity=0`
-
-		local result = RunCommand(cmd, nil, false)
-		if result.ok then
-			return `✓ Converted {svgFile:match("[^/]+$")}`
-		else
-			return `✗ Failed to convert {svgFile:match("[^/]+$")}: Exit code {result.code}`
-		end
-	end
-
 	print("Converting SVG files to PNG...")
 
 	local svgFiles = {}
@@ -134,18 +163,51 @@ function ConvertSvgsToPngs()
 
 	print(`Found {#svgFiles} SVG files to convert...`)
 
+	local MAX_WORKERS = 8
+	local nextIndex = 1
 	local completed = 0
-	for i, svgFile in ipairs(svgFiles) do
+	local loggedError = false
+
+	for _ = 1, math.min(MAX_WORKERS, #svgFiles) do
 		task.spawn(function()
-			local message = ConvertSvgToPng(svgFile)
-			completed += 1
+			while true do
+				local idx = nextIndex
+				if idx > #svgFiles then
+					break
+				end
+				nextIndex += 1
 
-			print(`[{completed}/{#svgFiles}] {message}`)
+				local svgFile = svgFiles[idx]
+				local svgName = svgFile:match("([^/]+)%.svg$") or svgFile
+				local outputPath = `build/outputs/formatted_icons/{svgName}.png`
+
+				local inPath = NormalizePath(svgFile)
+				local outPath = NormalizePath(outputPath)
+
+				local cmd = {
+					"inkscape",
+					inPath,
+					"--export-type=png",
+					`--export-filename={outPath}`,
+					"--export-width=24",
+					"--export-height=24",
+					"--export-background-opacity=0",
+				}
+
+				local result = RunCommand(cmd, nil, false)
+				completed += 1
+
+				if result.ok and fs.isFile(outputPath) then
+					print(`[{completed}/{#svgFiles}] ✓ Converted {svgFile:match("[^/]+$")}`)
+				else
+					print(`[{completed}/{#svgFiles}] ✗ Failed {svgFile:match("[^/]+$")}: Exit code {result.code}`)
+					if not loggedError then
+						loggedError = true
+						stdio.ewrite(`First Inkscape error output:\n{result.stderr}\n{result.stdout}\n`)
+					end
+				end
+			end
 		end)
-
-		if i % 10 == 0 then
-			task.wait(0.4)
-		end
 	end
 
 	repeat
@@ -154,18 +216,6 @@ function ConvertSvgsToPngs()
 end
 
 function ProcessPngs()
-	local function ProcessPng(pngFile: string): string
-		local cmd =
-			`magick "{pngFile}" -channel RGB -negate +channel -alpha on -type TrueColorAlpha -colorspace sRGB -define png:color-type=6 "{pngFile}"`
-
-		local result = RunCommand(cmd, nil, false)
-		if result.ok then
-			return `✓ Processed {pngFile:match("[^/]+$")}`
-		else
-			return `✗ Failed to process {pngFile:match("[^/]+$")}: Exit code {result.code}`
-		end
-	end
-
 	print("Processing PNG files with ImageMagick...")
 
 	local pngFiles = {}
@@ -184,20 +234,54 @@ function ProcessPngs()
 
 	print(`Found {#pngFiles} PNG files to process...`)
 
-	-- Create tasks for concurrent processing
+	local MAX_WORKERS = 8
+	local nextIndex = 1
 	local completed = 0
+	local loggedError = false
 
-	for i, pngFile in ipairs(pngFiles) do
+	for _ = 1, math.min(MAX_WORKERS, #pngFiles) do
 		task.spawn(function()
-			local result = ProcessPng(pngFile)
-			completed += 1
+			while true do
+				local idx = nextIndex
+				if idx > #pngFiles then
+					break
+				end
+				nextIndex += 1
 
-			print(`[{completed}/{#pngFiles}] {result}`)
+				local pngFile = pngFiles[idx]
+				local nativePath = NormalizePath(pngFile)
+				local cmd = {
+					"magick",
+					nativePath,
+					"-channel",
+					"RGB",
+					"-negate",
+					"+channel",
+					"-alpha",
+					"on",
+					"-type",
+					"TrueColorAlpha",
+					"-colorspace",
+					"sRGB",
+					"-define",
+					"png:color-type=6",
+					nativePath,
+				}
+
+				local result = RunCommand(cmd, nil, false)
+				completed += 1
+
+				if result.ok then
+					print(`[{completed}/{#pngFiles}] ✓ Processed {pngFile:match("[^/]+$")}`)
+				else
+					print(`[{completed}/{#pngFiles}] ✗ Failed to process {pngFile:match("[^/]+$")}: Exit code {result.code}`)
+					if not loggedError then
+						loggedError = true
+						stdio.ewrite(`First ImageMagick error output:\n{result.stderr}\n{result.stdout}\n`)
+					end
+				end
+			end
 		end)
-
-		if i % 100 == 0 then
-			task.wait(0.65)
-		end
 	end
 
 	repeat
@@ -216,6 +300,13 @@ local FontData = serde.decode("json", fs.readFile("fonts/codepoints.json"))
 
 ConvertSvgsToPngs()
 ProcessPngs()
+
+-- Verify PNGs exist before running tarmac
+local generatedPngs = fs.readDir("build/outputs/formatted_icons")
+if #generatedPngs == 0 then
+	stdio.ewrite("Aborting: build/outputs/formatted_icons is empty. Fix SVG-to-PNG conversion first.\n")
+	process.exit(1)
+end
 
 -- Create spritesheet
 print("Creating spritesheet...")
@@ -249,7 +340,8 @@ end
 fs.writeDir("spritesheets")
 
 for _, file in SpritesheetFiles do
-	fs.copy(`.tarmac-debug/{file}`, `spritesheets/{file}.png`)
+	local baseName = file:gsub("%.png$", "")
+	fs.copy(`.tarmac-debug/{file}`, `spritesheets/{baseName}.png`, { overwrite = true })
 end
 
 -- Generate icon data
@@ -305,11 +397,30 @@ end
 
 -- Hash every generated asset so the loader caches each build in its own folder
 local AssetHashes = { FontData.version }
-table.sort(SpritesheetFiles)
-for _, file in SpritesheetFiles do
-	table.insert(AssetHashes, serde.hash("sha256", fs.readFile(`spritesheets/{file}.png`)))
+local SortedSpritesheets = fs.readDir("spritesheets")
+table.sort(SortedSpritesheets)
+for _, file in SortedSpritesheets do
+	table.insert(AssetHashes, serde.hash("sha256", fs.readFile(`spritesheets/{file}`)))
 end
 local AssetHash = serde.hash("sha256", table.concat(AssetHashes, "\n"))
+
+local function GetAssetBaseUrl(): string
+	local repo = process.env["GITHUB_REPOSITORY"]
+	if not repo or repo == "" then
+		local res = RunCommand({ "git", "remote", "get-url", "origin" }, nil, false)
+		if res.ok then
+			repo = res.stdout:gsub("%s+$", ""):gsub("%.git$", ""):match("[:/]([^:/]+/[^:/]+)$")
+		end
+	end
+	assert(repo and repo ~= "", "Could not determine GitHub repository (set GITHUB_REPOSITORY or git origin)")
+
+	local branch = process.env["GITHUB_REF_NAME"]
+	if not branch or branch == "" then
+		local res = RunCommand({ "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD" }, nil, false)
+		branch = if res.ok then res.stdout:gsub("%s+$", ""):match("^origin/(.+)$") else nil
+	end
+	return `https://raw.githubusercontent.com/{repo}/refs/heads/{branch or "main"}/`
+end
 
 -- Updating source.lua
 local Template = fs.readFile("scripts/assets/template.luau")
@@ -317,9 +428,10 @@ local Template = fs.readFile("scripts/assets/template.luau")
 fs.writeFile(
 	"source.lua",
 	ReplaceScriptGlobals(Template, {
-		["DATA_SPRITESHEETS"] = #SpritesheetFiles,
+		["DATA_SPRITESHEETS"] = #SortedSpritesheets,
 		["DATA_ICON_MAPPINGS"] = SerializedData,
 		["DATA_FONT_MAPPINGS"] = LuaEncode(FontData.icons),
+		["DATA_ASSET_BASE_URL"] = `"{GetAssetBaseUrl()}"`,
 		["DATA_ASSET_HASH"] = `"{AssetHash}"`,
 	})
 )

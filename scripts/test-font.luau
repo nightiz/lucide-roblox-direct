@@ -9,6 +9,7 @@ local values = {
 	DATA_SPRITESHEETS = "1",
 	DATA_ICON_MAPPINGS = '{{"moon","mountain"},{"rbxassetid://123"},{[48]={{1,{24,24},{775,375}},{1,{24,24},{0,0}}}}}',
 	DATA_FONT_MAPPINGS = LuaEncode(data.icons),
+	DATA_ASSET_BASE_URL = '"https://raw.githubusercontent.com/example/lucide-roblox-direct/refs/heads/main/"',
 	DATA_ASSET_HASH = `"{string.rep("a", 64)}"`,
 }
 for key, value in values do
@@ -17,8 +18,7 @@ end
 
 local function check(source, verifySprites)
 	local eager = source:find("Lucide.GetFontAsset = Lucide.GetAsset", 1, true) ~= nil
-	local revision = assert(source:match("https://raw%.githubusercontent%.com/notpoiu/lucide%-roblox%-direct/([^/]+)/"))
-	local assetBase = `https://raw.githubusercontent.com/notpoiu/lucide-roblox-direct/{revision}/`
+	local assetBase = assert(source:match('(https://raw%.githubusercontent%.com/[^/]+/[^/]+/[^"]+/)'))
 	local base = { Vector2 = { new = function(x, y) return { x, y } end } }
 	local plain = luau.load(source, { environment = base })()
 	assert(plain.GetFontAsset == nil)

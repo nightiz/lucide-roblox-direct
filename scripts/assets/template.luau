@@ -128,7 +128,7 @@ local function PruneCache(currentFolder: string)
 end
 
 --// Constants \\--
-local ASSET_BASE_URL = "https://raw.githubusercontent.com/notpoiu/lucide-roblox-direct/refs/heads/main/"
+local ASSET_BASE_URL = DATA_ASSET_BASE_URL
 local ASSET_FOLDER = DATA_ASSET_HASH
 
 --// Sprites \\--
