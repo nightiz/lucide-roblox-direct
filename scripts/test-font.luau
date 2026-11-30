@@ -25,9 +25,12 @@ local function check(source, verifySprites)
 	assert(plain.GetAsset("moon"))
 	assert(plain.GetAsset("not-an-icon") == nil)
 
-	local assetHash = assert(source:match('local ASSET_FOLDER = "(%x+)"'))
-	local current = `lucide-icons/{assetHash}`
-	local files = { ["lucide-icons/version.txt"] = "test", ["lucide-icons/1.png"] = "stale" }
+	local assetHash = assert(source:match('local ASSET_HASH = "(%x+)"'))
+	local files = {
+		["lucide-icons/version.txt"] = "test",
+		["lucide-icons/1.png"] = "stale",
+		["lucide-icons/lucide.ttf"] = "stale",
+	}
 	local folders = { ["lucide-icons"] = true }
 	local previous = "lucide-icons/" .. string.rep("1", 64)
 	local older = "lucide-icons/" .. string.rep("2", 64)
@@ -37,7 +40,6 @@ local function check(source, verifySprites)
 	for _, directory in { previous, older, legacyFont, legacySprites, table.unpack(unrelated) } do
 		folders[directory] = true
 	end
-	files["lucide-icons/cache.txt"] = previous .. "\n" .. older
 	local downloads, registrations, creations = 0, 0, 0
 	local badDownload = false
 	local face = {}
@@ -95,14 +97,13 @@ local function check(source, verifySprites)
 		assert(custom.GetFontAsset == custom.GetAsset)
 		assert(custom.GetAsset("moon").FontFace == face)
 	end
-	assert(folders[previous] and not folders[older], "Previous build kept, older build pruned")
-	assert(not folders[legacyFont] and not folders[legacySprites], "Old folder layouts pruned")
+	assert(not folders[previous] and not folders[older] and not folders[legacyFont] and not folders[legacySprites], "Old hash/legacy folders pruned")
 	for _, directory in unrelated do
 		assert(folders[directory], `Unrelated folder deleted: {directory}`)
 	end
 	if verifySprites then
 		local spritePath = custom.GetAsset("moon").Url:sub(10)
-		assert(spritePath:find(current .. "/", 1, true) == 1)
+		assert(spritePath == "lucide-icons/1.png")
 		assert(files[spritePath] and files[spritePath] ~= "stale")
 		if fs.isFile("build/outputs/mappings.lua") then
 			local mappings = fs.readFile("build/outputs/mappings.lua"):gsub("repeat = {", '["repeat"] = {')
@@ -129,19 +130,18 @@ local function check(source, verifySprites)
 	assert(custom.GetFontAsset("mountain").Text == "mountain")
 	local expectedDownloads = before + (if eager then 0 else 1)
 	assert(downloads == expectedDownloads and creations == 1)
-	assert(files[`{current}/lucide.ttf`] and files[`{current}/1.png`], "Font and spritesheets share one folder")
+	assert(files["lucide-icons/lucide.ttf"] and files["lucide-icons/lucide.ttf"] ~= "stale" and files["lucide-icons/1.png"], "Font and spritesheets share root folder")
+	assert(files["lucide-icons/version.txt"] == assetHash)
 	local cached = luau.load(source, { environment = environment })()
 	assert(cached.GetFontAsset("moon").FontFace == face and downloads == expectedDownloads)
 	assert(creations == 2 and registrations > 0)
-	assert(folders[previous], "Reloading the same build keeps the previous build")
 
 	local nextHash = string.rep("4", 64)
-	local nextFont = `lucide-icons/{nextHash}/lucide.ttf`
+	local nextFont = "lucide-icons/lucide.ttf"
 	local nextSource = source:gsub(assetHash, nextHash)
 	badDownload = eager
 	local updated = luau.load(nextSource, { environment = environment })()
-	assert(not folders[previous] and folders[current], "Update keeps only the build before it")
-	assert(files["lucide-icons/cache.txt"] == `lucide-icons/{nextHash}\n{current}`)
+	assert(files["lucide-icons/version.txt"] == assetHash, "Bad download does not advance cached version")
 	if eager then
 		assert(updated.GetFontAsset == nil, "Failed font does not expose GetFontAsset")
 		local sprite = assert(updated.GetAsset("moon"))
@@ -151,12 +151,11 @@ local function check(source, verifySprites)
 		local loaded, failure = pcall(updated.GetFontAsset, "moon")
 		assert(not loaded and tostring(failure):find("Invalid download", 1, true))
 	end
-	assert(files[nextFont] == nil, "Bad download not cached")
 	badDownload = false
 	if eager then
 		updated = luau.load(nextSource, { environment = environment })()
 	end
-	assert(updated.GetFontAsset("moon").FontFace == face and files[nextFont])
+	assert(updated.GetFontAsset("moon").FontFace == face and files[nextFont] and files["lucide-icons/version.txt"] == nextHash)
 	local withoutCleanup = table.clone(environment)
 	withoutCleanup.listfiles, withoutCleanup.delfolder = nil, nil
 	assert(luau.load(source, { environment = withoutCleanup })().GetFontAsset("moon"))

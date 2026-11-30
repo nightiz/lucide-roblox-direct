@@ -391,11 +391,11 @@ end
 for id, _ in InsertedIds do
 	SerializedData = SerializedData:gsub(
 		`"rbxassetid://{id}"`,
-		`if USE_CUSTOM_SPRITES then AssetManager.GetAsset(ASSET_FOLDER .. "/{id}.png") else "rbxassetid://{RealRobloxContentID[id]}"`
+		`if USE_CUSTOM_SPRITES then AssetManager.GetAsset("{id}.png") else "rbxassetid://{RealRobloxContentID[id]}"`
 	)
 end
 
--- Hash every generated asset so the loader caches each build in its own folder
+-- Hash every generated asset so the loader invalidates lucide-icons/ when assets change
 local AssetHashes = { FontData.version }
 local SortedSpritesheets = fs.readDir("spritesheets")
 table.sort(SortedSpritesheets)

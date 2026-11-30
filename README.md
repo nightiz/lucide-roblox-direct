@@ -1,14 +1,14 @@
 # lucide-roblox-direct
 
-lucide-roblox-direct is a script that directly gives you a standalone file that contains all the Lucide icons in Roblox. (Found in source.lua)
+Standalone Roblox Lucide icon loader generated in [`source.lua`](source.lua).
 
 ## Usage
 
-Example module found [here](https://github.com/notpoiu/cobalt/blob/main/Src/Utils/UI/Icons.luau)
+See an example integration [here](https://github.com/notpoiu/cobalt/blob/main/Src/Utils/UI/Icons.luau).
 
-### Icon font
+### Icon Font
 
-`source.lua` also exposes `GetFontAsset` when `getcustomasset` is available. The font loads on the first valid lookup.
+When `getcustomasset` is available, `source.lua` loads the Lucide font and exposes `GetFontAsset` (an alias of `GetAsset` that includes `FontFace` and `Text`):
 
 ```lua
 local icon = Lucide.GetFontAsset("moon")
@@ -17,43 +17,60 @@ label.Text = icon.Text
 label.TextSize = 24
 ```
 
-Unknown icon names return `nil`. Environments without `getcustomasset` do not expose `GetFontAsset`. `GetAsset` continues to return spritesheet data.
+- Unknown icon names return `nil`.
+- Environments without `getcustomasset` do not expose `GetFontAsset`; `GetAsset` still returns spritesheet metadata.
+- `Text` is the icon name itself (shaped into the glyph via OpenType ligatures), not a private-use Unicode character. Assign both `FontFace` and `Text` to the label.
 
-`Text` is the icon name, not a private-use Unicode character. The font shapes the name into one icon using an OpenType ligature. Assign both `FontFace` and `Text` to the label.
+### Caching & Verification
 
-CI generates `fonts/lucide.ttf` and `fonts/codepoints.json` alongside the spritesheets, then checks font glyphs and loader behavior before committing them. HarfBuzz checks that every icon name shapes into its matching glyph. Loader downloads are pinned to the asset commit so cached source and images cannot mix versions. Internal glyph codepoints remain stable across updates.
-
-Each build caches its spritesheets and font together in `lucide-icons/<asset hash>/`. When `listfiles` and `delfolder` are available, the current and previous builds are kept and older ones are deleted after the spritesheets are registered. A download with the wrong file header raises an error and is not cached. This does not clear copies managed separately by the executor inside Roblox's content folder.
-
-To build only the font, install Node.js 24, run `npm ci`, then run `npm run build:font` after the Lucide SVGs are available in `build/lucide/icons`. Install HarfBuzz's `hb-shape` utility, then run `npm test` after generating `source.lua`.
+- Each build caches its spritesheets and font directly under `lucide-icons/` and tracks the build hash in `lucide-icons/version.txt` so updates overwrite stale files.
+- When `listfiles` and `delfolder` are available, legacy per-hash folders under `lucide-icons/` are removed (copies managed separately by an executor inside Roblox's content folder are unaffected).
+- Downloads with an unexpected file header raise an error and are not cached.
+- CI pins asset URLs to the asset commit, preserves existing glyph codepoints across updates, and verifies every icon ligature with HarfBuzz before committing.
 
 ## Building
 
-To build lucide-roblox-direct, you need to have Python 3 installed on your system. You can download it from [python.org](https://www.python.org/downloads/). Once you have Python installed, you can run the following command in your terminal:
+### Prerequisites
+
+- [Rokit](https://github.com/rojo-rbx/rokit) (installs `lune` and `tarmac` from `rokit.toml`)
+- [Node.js](https://nodejs.org/) 24
+- [Python](https://www.python.org/downloads/) 3
+- [Inkscape](https://inkscape.org/) (`inkscape` on `PATH`)
+- [ImageMagick](https://imagemagick.org/) (`magick` on `PATH`)
+- [HarfBuzz](https://github.com/harfbuzz/harfbuzz/releases) (`hb-shape` on `PATH`, required for `npm test`)
+
+Install toolchain and package dependencies:
 
 ```bash
+rokit install
+npm ci
 pip install -r requirements.txt
 ```
 
-This will install all the required dependencies for the script.
+### Environment Variables
 
-Additionally, you will need install [rokit](https://github.com/rojo-rbx/rokit).
-then open Powershell or the command-line shell of your liking and [cd to this repository](https://www.quora.com/What-does-it-mean-to-CD-into-a-directory-and-how-can-I-do-that-Can-someone-explain-it-in-a-laymans-term)
+Copy `.example.env` to `.env` and set your Roblox credentials:
 
-Run `rokit install` and wait for it to install all the dependencies
-
-Before running the script, you need to setup your environement variables. Create a file named `.env` in the root directory of the project and add the following lines:
-
-```
-ROBLOX_API_KEY=your_api_key_here
-ROBLOX_USER_ID=your_user_id_here
+```env
+ROBLOX_CREATOR_ID=your_creator_id_here
+ROBLOX_API_TOKEN=your_api_token_here
 ```
 
-Replace `your_api_key_here` with your actual Roblox API key and `your_user_id_here` with your Roblox user ID.
-(ROBLOX_API_KEY should have read & write permissions to the assets in roblox open cloud permissions and manage permissions for the legacy-assets)
+- `ROBLOX_API_TOKEN` needs read & write permissions for Open Cloud assets and manage permissions for legacy assets.
+- Set `DRY_RUN=1` (or omit `ROBLOX_API_TOKEN`) to skip uploading spritesheets to Roblox during local builds.
 
-and finally, run the following command to build the script:
+### Commands
 
 ```bash
-sh scripts/build.sh
+# Full build (loads .env and runs lune run scripts/main.luau)
+sh scripts/update.sh
+
+# Dry-run build without uploading to Roblox (Bash)
+DRY_RUN=1 lune run scripts/main.luau
+
+# Verify generated font, HarfBuzz ligatures, and source.lua loader
+npm test
+
+# Rebuild only the font (requires build/lucide/icons to exist)
+npm run build:font
 ```

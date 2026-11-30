@@ -28,7 +28,7 @@ do
 	AssetManager.CanDelete = AssetManager.Supported and Check(listfiles, delfolder)
 
 	function AssetManager.Path(relative: string?): string
-		return if relative then `{BASE_PATH}/{relative}` else BASE_PATH
+		return if relative and relative ~= "" then `{BASE_PATH}/{relative}` else BASE_PATH
 	end
 
 	function AssetManager.EnsureFolder(relative: string?)
@@ -59,8 +59,8 @@ do
 		writefile(AssetManager.Path(relative), data)
 	end
 
-	function AssetManager.Download(relative: string, url: string, validate: ((string) -> boolean)?)
-		if AssetManager.IsFile(relative) then return end
+	function AssetManager.Download(relative: string, url: string, validate: ((string) -> boolean)?, force: boolean?)
+		if not force and AssetManager.IsFile(relative) then return end
 
 		local data = game:HttpGet(url)
 		assert(not validate or validate(data), `Invalid download for {relative}`)
@@ -104,47 +104,35 @@ local function IsCacheFolder(name: string): boolean
 	return false
 end
 
-local function PruneCache(currentFolder: string)
+local function PruneCache()
 	if not AssetManager.CanDelete then return end
 
-	local markerFile = "cache.txt"
-	local current = AssetManager.Path(currentFolder)
-	local lines = string.split(AssetManager.Read(markerFile) or "", "\n")
-	local previous = if lines[1] == current then lines[2] else lines[1]
-
 	for _, name in AssetManager.ListNames() do
-		local path = AssetManager.Path(name)
-		if
-			IsCacheFolder(name) and
-			path ~= current and
-			path ~= previous and
-			not AssetManager.IsFile(path)
-		then
+		if IsCacheFolder(name) and not AssetManager.IsFile(name) then
 			AssetManager.DeleteFolder(name)
 		end
 	end
-
-	AssetManager.Write(markerFile, current .. "\n" .. (previous or ""))
 end
 
 --// Constants \\--
 local ASSET_BASE_URL = DATA_ASSET_BASE_URL
-local ASSET_FOLDER = DATA_ASSET_HASH
+local ASSET_HASH = DATA_ASSET_HASH
+local cacheValid = AssetManager.Supported and AssetManager.Read("version.txt") == ASSET_HASH
 
 --// Sprites \\--
 local USE_CUSTOM_SPRITES = false
 if AssetManager.Supported then
 	USE_CUSTOM_SPRITES = pcall(function()
-		AssetManager.EnsureFolder(ASSET_FOLDER)
+		AssetManager.EnsureFolder()
 		for spritesheet = 1, DATA_SPRITESHEETS do
-			AssetManager.Download(`{ASSET_FOLDER}/{spritesheet}.png`, `{ASSET_BASE_URL}spritesheets/{spritesheet}.png`, function(data)
+			AssetManager.Download(`{spritesheet}.png`, `{ASSET_BASE_URL}spritesheets/{spritesheet}.png`, function(data)
 				return data:sub(1, 8) == "\137PNG\r\n\26\n" -- PNG header
-			end)
+			end, not cacheValid)
 		end
-		AssetManager.GetAsset(`{ASSET_FOLDER}/1.png`)
+		AssetManager.GetAsset("1.png")
 	end)
 	if USE_CUSTOM_SPRITES then
-		pcall(PruneCache, ASSET_FOLDER)
+		pcall(PruneCache)
 	end
 end
 
@@ -158,14 +146,14 @@ local fontFace
 do
 	pcall(function()
 		if not AssetManager.Supported then return end
-		
-		local ttfFile = `{ASSET_FOLDER}/lucide.ttf`
-		local familyFile = `{ASSET_FOLDER}/lucide.font`
 
-		AssetManager.EnsureFolder(ASSET_FOLDER)
+		local ttfFile = "lucide.ttf"
+		local familyFile = "lucide.font"
+
+		AssetManager.EnsureFolder()
 		AssetManager.Download(ttfFile, `{ASSET_BASE_URL}fonts/lucide.ttf`, function(data)
 			return data:sub(1, 4) == "\0\1\0\0" -- TrueType header
-		end)
+		end, not cacheValid)
 		AssetManager.Write(familyFile, game:GetService("HttpService"):JSONEncode({
 			name = "Lucide",
 			loadStrategy = "sameFamilyOnly",
@@ -176,6 +164,10 @@ do
 
 		fontFace = Font.new(AssetManager.GetAsset(familyFile))
 	end)
+end
+
+if AssetManager.Supported and not cacheValid and USE_CUSTOM_SPRITES and fontFace then
+	pcall(AssetManager.Write, "version.txt", ASSET_HASH)
 end
 
 Lucide.Icons = iconIndices
