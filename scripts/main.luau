@@ -185,13 +185,16 @@ function ConvertSvgsToPngs()
 				local outPath = NormalizePath(outputPath)
 
 				local cmd = {
-					"inkscape",
+					"rsvg-convert",
+					"-w",
+					"24",
+					"-h",
+					"24",
+					"-f",
+					"png",
+					"-o",
+					outPath,
 					inPath,
-					"--export-type=png",
-					`--export-filename={outPath}`,
-					"--export-width=24",
-					"--export-height=24",
-					"--export-background-opacity=0",
 				}
 
 				local result = RunCommand(cmd, nil, false)
@@ -203,7 +206,7 @@ function ConvertSvgsToPngs()
 					print(`[{completed}/{#svgFiles}] ✗ Failed {svgFile:match("[^/]+$")}: Exit code {result.code}`)
 					if not loggedError then
 						loggedError = true
-						stdio.ewrite(`First Inkscape error output:\n{result.stderr}\n{result.stdout}\n`)
+						stdio.ewrite(`First rsvg-convert error output:\n{result.stderr}\n{result.stdout}\n`)
 					end
 				end
 			end

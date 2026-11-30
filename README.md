@@ -35,7 +35,7 @@ label.TextSize = 24
 - [Rokit](https://github.com/rojo-rbx/rokit) (installs `lune` and `tarmac` from `rokit.toml`)
 - [Node.js](https://nodejs.org/) 24
 - [Python](https://www.python.org/downloads/) 3
-- [Inkscape](https://inkscape.org/) (`inkscape` on `PATH`)
+- [librsvg](https://gitlab.gnome.org/GNOME/librsvg) (`rsvg-convert` on `PATH`; on Windows, prebuilt standalone binaries are available from [unpins/rsvg-convert](https://github.com/unpins/rsvg-convert))
 - [ImageMagick](https://imagemagick.org/) (`magick` on `PATH`)
 - [HarfBuzz](https://github.com/harfbuzz/harfbuzz/releases) (`hb-shape` on `PATH`, required for `npm test`)
 

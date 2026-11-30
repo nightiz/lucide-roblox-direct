@@ -31,10 +31,10 @@ jobs:
       - name: Install font dependencies
         run: npm ci
 
-      - name: Install system dependencies (Inkscape, ImageMagick)
+      - name: Install system dependencies (rsvg-convert, ImageMagick)
         run: |
           sudo apt-get update
-          sudo apt-get install -y inkscape imagemagick build-essential pkg-config libssl-dev libharfbuzz-bin
+          sudo apt-get install -y librsvg2-bin imagemagick build-essential pkg-config libssl-dev libharfbuzz-bin
 
       - name: Ensure ImageMagick CLI (magick)
         run: |
@@ -48,7 +48,7 @@ jobs:
             fi
           fi
           magick -version || convert -version || true
-          inkscape --version
+          rsvg-convert --version
 
       - name: Setup RoKit
         uses: CompeyDev/setup-rokit@v0.1.2
