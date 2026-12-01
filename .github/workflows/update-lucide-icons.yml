@@ -2,7 +2,7 @@ name: Update to latest Lucide Icons
 
 on:
   schedule:
-    - cron: "0 0 1 * *"
+    - cron: "0 0 1,15 * *"
   workflow_dispatch: {}
 
 permissions:
