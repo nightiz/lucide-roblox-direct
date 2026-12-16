@@ -1,6 +1,6 @@
 {
-  "version": "d6a8f9fa7157b49a9f81865dfcc47bac6316e9a93cc36d61222fc408b0e5c813",
-  "nextCodepoint": 59595,
+  "version": "83d344a37ecba9968b535c9249f1844d0dd822a7538572dbc0c9f02a608f8b80",
+  "nextCodepoint": 59596,
   "icons": {
     "a-arrow-down": 57344,
     "a-arrow-up": 57345,
@@ -722,6 +722,7 @@
     "earth-lock": 57941,
     "eclipse": 57942,
     "egg": 57943,
+    "egg-crack": 59595,
     "egg-fried": 57944,
     "egg-off": 57945,
     "eighth-note": 59330,
